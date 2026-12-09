@@ -1,0 +1,134 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      build_ipa:
+        description: "Build IPA đã ký (cần secrets chứng chỉ + profile)"
+        type: boolean
+        default: true
+      upload_testflight:
+        description: "Upload IPA lên TestFlight (cần secrets App Store Connect API)"
+        type: boolean
+        default: false
+
+env:
+  PROJECT: TestIOS/TestIOS.csproj
+  TFM: net10.0-ios
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # ------------------------------------------------------------------
+  # Job 1: build cho iOS Simulator - KHÔNG cần tài khoản Apple.
+  # Dùng để kiểm tra code + pipeline chạy được.
+  # ------------------------------------------------------------------
+  build-simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cài MAUI workload
+        run: dotnet workload install maui
+
+      - name: Build cho Simulator
+        run: dotnet build $PROJECT -f $TFM -c Debug -r iossimulator-arm64
+
+  # ------------------------------------------------------------------
+  # Job 2: build IPA đã ký - chạy tay từ tab Actions > Run workflow.
+  # ------------------------------------------------------------------
+  build-ipa:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_ipa
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cài MAUI workload
+        run: dotnet workload install maui
+
+      - name: Nạp chứng chỉ ký (.p12) vào keychain tạm
+        env:
+          IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
+          IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
+        run: |
+          if [ -z "$IOS_P12_BASE64" ]; then echo "::error::Thiếu secret IOS_P12_BASE64"; exit 1; fi
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KC_PW="$(uuidgen)"
+          echo "$IOS_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PW" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$IOS_P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+          IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -oE '"[^"]+"' | head -n1 | tr -d '"')
+          if [ -z "$IDENTITY" ]; then echo "::error::Không tìm thấy identity ký trong .p12 (kiểm tra lại file/mật khẩu, export bằng -legacy)"; exit 1; fi
+          echo "Identity: $IDENTITY"
+          echo "CODESIGN_KEY=$IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Cài provisioning profile
+        env:
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          if [ -z "$IOS_PROFILE_BASE64" ]; then echo "::error::Thiếu secret IOS_PROFILE_BASE64"; exit 1; fi
+          PROFILE="$RUNNER_TEMP/profile.mobileprovision"
+          echo "$IOS_PROFILE_BASE64" | base64 --decode > "$PROFILE"
+          security cms -D -i "$PROFILE" > "$RUNNER_TEMP/profile.plist"
+          UUID=$(/usr/libexec/PlistBuddy -c "Print :UUID" "$RUNNER_TEMP/profile.plist")
+          NAME=$(/usr/libexec/PlistBuddy -c "Print :Name" "$RUNNER_TEMP/profile.plist")
+          for DIR in "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+            mkdir -p "$DIR"
+            cp "$PROFILE" "$DIR/$UUID.mobileprovision"
+          done
+          echo "Profile: $NAME ($UUID)"
+          echo "PROFILE_NAME=$NAME" >> "$GITHUB_ENV"
+
+      - name: Build IPA
+        run: |
+          dotnet publish $PROJECT -f $TFM -c Release -r ios-arm64 \
+            -p:CodesignKey="$CODESIGN_KEY" \
+            -p:CodesignProvision="$PROFILE_NAME" \
+            -p:ApplicationVersion=${{ github.run_number }}
+          IPA=$(find TestIOS/bin/Release -name "*.ipa" | head -n1)
+          echo "IPA: $IPA"
+          echo "IPA_PATH=$IPA" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TestIOS-ipa-${{ github.run_number }}
+          path: ${{ env.IPA_PATH }}
+
+      - name: Upload lên TestFlight
+        if: inputs.upload_testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_PRIVATE_KEY" > ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8
+          xcrun altool --upload-app -t ios -f "$IPA_PATH" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+
+      - name: Dọn keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" || true

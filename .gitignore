@@ -1,0 +1,16 @@
+bin/
+obj/
+.vs/
+*.user
+*.ipa
+*.dSYM/
+
+# Không bao giờ commit chứng chỉ / khoá ký app
+*.p12
+*.key
+*.pem
+*.cer
+*.csr
+*.p8
+*.mobileprovision
+signing/
