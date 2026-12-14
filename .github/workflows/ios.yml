@@ -30,6 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Đồng bộ đồng hồ hệ thống (tránh lỗi codesign "timestamps differ")
+        run: sudo sntp -sS time.apple.com || true
+
       - uses: maxim-lobanov/setup-xcode@v1
         with:
           xcode-version: latest-stable
@@ -53,6 +56,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+
+      - name: Đồng bộ đồng hồ hệ thống (tránh lỗi codesign "timestamps differ")
+        run: sudo sntp -sS time.apple.com || true
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -103,6 +109,9 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v5
+
+      - name: Đồng bộ đồng hồ hệ thống (tránh lỗi codesign "timestamps differ")
+        run: sudo sntp -sS time.apple.com || true
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
