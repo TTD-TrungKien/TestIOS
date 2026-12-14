@@ -1,17 +1,18 @@
 # TestIOS – App .NET MAUI build iOS từ Windows bằng GitHub Actions
 
 ```
-TestIOS/                    <- project MAUI (.NET 10, iOS + Android)
+TestIOS/                    <- project MAUI (.NET 10): iOS (build trên GitHub) + Windows (chạy/debug trong Rider)
 .github/workflows/ios.yml   <- pipeline build trên máy macOS của GitHub
 scripts/tao-chung-chi.ps1   <- tạo chứng chỉ ký app ngay trên Windows
 ```
 
-Pipeline có 2 job:
+Pipeline có 3 job:
 
 | Job | Khi nào chạy | Cần gì |
 |---|---|---|
 | `build-simulator` | Mỗi lần push lên `main` | Không cần gì – kiểm tra code build được cho iOS |
-| `build-ipa` | Bấm **Actions → iOS Build → Run workflow** | Secrets chứng chỉ + profile (giai đoạn 2) |
+| `build-ipa-unsigned` | Mỗi lần push lên `main` | Không cần gì – ra file `TestIOS.ipa` **chưa ký** để cài bằng Sideloadly (miễn phí) |
+| `build-ipa` | Bấm **Actions → iOS Build → Run workflow**, tick *Build IPA đã ký* | Apple Developer trả phí + secrets chứng chỉ, profile (giai đoạn 2) |
 
 ---
 
@@ -26,6 +27,18 @@ Pipeline có 2 job:
    git push -u origin main
    ```
 3. Vào tab **Actions** → job `build-simulator` xanh ✅ là code + pipeline đã OK.
+
+### Cài lên iPhone miễn phí (Apple ID thường, app hết hạn sau 7 ngày)
+
+Trên Windows cần: **iTunes** + **iCloud** (bản tải từ apple.com, không dùng bản Microsoft Store) + **Sideloadly** (sideloadly.io).
+
+1. Actions → lần chạy xanh ✅ → mục **Artifacts** → tải `TestIOS-unsigned-ipa-…` → giải nén ra `TestIOS.ipa`.
+2. Cắm iPhone vào máy → trên iPhone bấm **Tin cậy**.
+3. Mở Sideloadly → kéo `TestIOS.ipa` vào → nhập Apple ID (nên dùng Apple ID phụ) → **Start** → nhập mật khẩu + mã 6 số.
+4. iPhone: **Cài đặt → Quyền riêng tư & Bảo mật → Chế độ nhà phát triển** → bật (máy khởi động lại).
+5. iPhone: **Cài đặt → Cài đặt chung → Quản lý VPN & Thiết bị** → chọn Apple ID → **Tin cậy** → mở app.
+
+Sau 7 ngày app không mở được → cài lại bằng Sideloadly (hoặc bật *Automatic refresh* trong Sideloadly để tự gia hạn qua Wi-Fi).
 
 ---
 
